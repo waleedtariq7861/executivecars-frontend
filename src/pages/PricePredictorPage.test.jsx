@@ -10,36 +10,37 @@ vi.mock('../components/Navbar.jsx', () => ({ default: () => <nav aria-label="Mai
 vi.mock('../components/Footer.jsx', () => ({ default: () => <footer /> }))
 
 describe('PricePredictorPage', () => {
-  const vehicleCatalog = { vehicles: [{ make: 'Suzuki', model: 'Cultus', years: [2021, 2022], variants: [
-    { name: 'VXR', engineCapacity: 998, transmissions: ['Manual'], fuelTypes: ['Petrol'], bodyType: 'Hatchback', assemblyTypes: ['Local'] },
-    { name: 'VXL', engineCapacity: 998, transmissions: ['Manual'], fuelTypes: ['Petrol'], bodyType: 'Hatchback', assemblyTypes: ['Local'] },
-    { name: 'VXL AGS', engineCapacity: 998, transmissions: ['Auto'], fuelTypes: ['Petrol'], bodyType: 'Hatchback', assemblyTypes: ['Local'] },
-  ] }, {
-    make: 'Toyota', model: 'Corolla', years: [2014], variants: [
-      { name: 'XLi 1.3 MT', engineCapacity: 1298, transmissions: ['Manual'], fuelTypes: ['Petrol'], bodyType: 'Sedan', assemblyTypes: ['Local'] },
-    ],
-  }, {
-    make: 'Toyota', model: 'Corolla', years: [2020], variants: [
-      { name: '1.6 Gasoline', engineCapacity: 1598, transmissions: ['Manual', 'Auto'], fuelTypes: ['Petrol'], bodyType: 'Sedan', assemblyTypes: ['Local'] },
-    ],
-  }, {
-    make: 'Honda', model: 'Civic', years: [2020], variants: [
-      { name: 'RS Turbo 1.5', engineCapacity: 1498, transmissions: ['Auto'], fuelTypes: ['Petrol'], bodyType: 'Sedan', assemblyTypes: ['Local'] },
-    ],
-  }, {
-    make: 'Honda', model: 'City', years: [2018], variants: [
-      { name: 'Aspire Prosmatec 1.5 i-VTEC', engineCapacity: 1497, transmissions: ['Auto'], fuelTypes: ['Petrol'], bodyType: 'Sedan', assemblyTypes: ['Local'] },
-    ],
-  }, {
-    make: 'Suzuki', model: 'Alto', years: [2021], variants: [
-      { name: 'VXR', engineCapacity: 658, transmissions: ['Manual'], fuelTypes: ['Petrol'], bodyType: 'Hatchback', assemblyTypes: ['Local'] },
-    ],
-  }] }
-  const datasetOnly = [
-    { make: 'Hyundai', model: 'Tucson', years: [2021], engines: [1999], transmissions: ['Auto'], fuels: ['Petrol'], bodyTypes: ['Suv'], assemblies: ['Imported'] },
-    { make: 'Suzuki', model: 'Cultus', years: [2017], engines: [998], transmissions: ['Manual'], fuels: ['Petrol'], bodyTypes: ['Hatchback'], assemblies: ['Local'] },
-    { make: 'Toyota', model: 'Corolla', years: [2020], engines: [1600], transmissions: ['Manual'], fuels: ['Petrol'], bodyTypes: ['Sedan'], assemblies: ['Imported'] },
-  ]
+  // What /api/vehicle-options knows: per make, model and year, the year's own specification choices and, where the
+  // listings support one, a variant list whose values fix or limit each specification.
+  const hatchback = { fuelTypes: ['Petrol'], assemblyTypes: ['Local'], bodyType: 'Hatchback' }
+  const vehicles = {
+    'Suzuki|Cultus|2021': {
+      engines: [1000, 998], transmissions: ['Manual', 'Auto'], fuels: ['Petrol'], bodyTypes: ['Hatchback'], assemblies: ['Local'],
+      variants: [
+        { name: 'VXR', engineCapacities: [998], transmissions: ['Manual'], ...hatchback },
+        { name: 'VXL', engineCapacities: [998], transmissions: ['Manual'], ...hatchback },
+        { name: 'VXL AGS', engineCapacities: [998], transmissions: ['Auto'], ...hatchback },
+      ],
+    },
+    'Suzuki|Cultus|2022': {
+      engines: [998], transmissions: ['Manual', 'Auto'], fuels: ['Petrol'], bodyTypes: ['Hatchback'], assemblies: ['Local'],
+      variants: [{ name: 'VXL', engineCapacities: [998], transmissions: ['Manual'], ...hatchback }],
+    },
+    'Suzuki|Cultus|2017': {
+      engines: [998], transmissions: ['Manual'], fuels: ['Petrol'], bodyTypes: ['Hatchback'], assemblies: ['Local'], variants: [],
+    },
+    'Toyota|Corolla|2022': {
+      engines: [1598, 1798, 1800, 1300], transmissions: ['Auto', 'Manual'], fuels: ['Petrol', 'Hybrid'], bodyTypes: ['Sedan'], assemblies: ['Local', 'Imported'],
+      variants: [
+        { name: 'Altis Grande X CVT-i 1.8', engineCapacities: [1798, 1800], transmissions: ['Auto'], fuelTypes: ['Petrol'], assemblyTypes: [], bodyType: 'Sedan' },
+        { name: 'Altis X Manual 1.6', engineCapacities: [1598], transmissions: ['Manual'], fuelTypes: [], assemblyTypes: [], bodyType: 'Sedan' },
+      ],
+    },
+    'Hyundai|Tucson|2021': {
+      engines: [1999], transmissions: ['Auto'], fuels: ['Petrol'], bodyTypes: ['Suv'], assemblies: ['Imported'], variants: [],
+    },
+  }
+  const keys = Object.keys(vehicles).map(key => key.split('|'))
 
   // What /predict-price/options returns: the lists the form is built from.
   const serverCatalog = {
@@ -57,18 +58,16 @@ describe('PricePredictorPage', () => {
   const optionsFor = params => {
     const make = params?.make
     const model = params?.model
-    const year = Number(params?.year)
-    const records = vehicleCatalog.vehicles.filter(item => item.make === make && item.model === model)
-    const datasetRecord = datasetOnly.find(item => item.make === make && item.model === model) || null
-    const record = records.find(item => item.years.includes(year))
+    const record = vehicles[`${make}|${model}|${params?.year}`]
+    const known = keys.some(([itemMake, itemModel]) => itemMake === make && itemModel === model)
     return {
-      makes: [...new Set([...vehicleCatalog.vehicles.map(item => item.make), ...datasetOnly.map(item => item.make)])],
-      models: !make ? [] : [...new Set([...vehicleCatalog.vehicles.filter(item => item.make === make).map(item => item.model), ...datasetOnly.filter(item => item.make === make).map(item => item.model)])],
-      years: [...new Set([...records.flatMap(item => item.years), ...(datasetRecord?.years || [])])],
+      makes: [...new Set(keys.map(([itemMake]) => itemMake))],
+      models: !make ? [] : [...new Set(keys.filter(([itemMake]) => itemMake === make).map(([, itemModel]) => itemModel))],
+      years: keys.filter(([itemMake, itemModel]) => itemMake === make && itemModel === model).map(([, , year]) => Number(year)),
       variants: record?.variants || [],
-      engines: datasetRecord?.engines || [], transmissions: datasetRecord?.transmissions || [], fuels: datasetRecord?.fuels || [], bodyTypes: datasetRecord?.bodyTypes || [], assemblies: datasetRecord?.assemblies || [],
-      coverageLevel: record ? 'verified' : (datasetRecord ? 'dataset' : 'unsupported'),
-      supported: Boolean(record || datasetRecord),
+      engines: record?.engines || [], transmissions: record?.transmissions || [], fuels: record?.fuels || [], bodyTypes: record?.bodyTypes || [], assemblies: record?.assemblies || [],
+      coverageLevel: record?.variants.length ? 'variants' : (known ? 'dataset' : 'unsupported'),
+      supported: known,
     }
   }
   beforeEach(() => {
@@ -76,15 +75,19 @@ describe('PricePredictorPage', () => {
     api.get.mockImplementation((url, config) => Promise.resolve({ data: url === '/vehicle-options' ? optionsFor(config?.params) : serverCatalog }))
   })
 
-  const selectCultus = async (variant = 'VXR') => {
-    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: 'Suzuki' } })
+  const chooseVehicle = async (make, model, year) => {
+    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: make } })
     await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: 'Cultus' } })
+    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: model } })
     await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2021' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Variant/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Variant/), { target: { value: variant } })
+    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: String(year) } })
   }
+  const listedVariant = () => screen.findByLabelText(/^Variant\s*\*$/)
+  const selectCultus = async (variant = 'VXR') => {
+    await chooseVehicle('Suzuki', 'Cultus', 2021)
+    fireEvent.change(await listedVariant(), { target: { value: variant } })
+  }
+  const submit = () => fireEvent.click(screen.getByRole('button', { name: /generate valuation/i }))
 
   it('submits vehicle data and presents a customer-focused valuation', async () => {
     api.post.mockResolvedValue({ data: {
@@ -101,10 +104,10 @@ describe('PricePredictorPage', () => {
     } })
     render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
     await selectCultus()
-    fireEvent.click(screen.getByRole('button', { name: /generate valuation/i }))
+    submit()
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/predict-price',
-      expect.objectContaining({ make: 'Suzuki', model: 'Cultus', year: 2021, variant: 'VXR', engineCapacity: 998, transmission: 'Manual', fuelType: 'Petrol', bodyType: 'Hatchback', assemblyType: 'Local' }),
+      expect.objectContaining({ make: 'Suzuki', model: 'Cultus', year: 2021, variant: 'VXR', variantNotListed: false, engineCapacity: 998, transmission: 'Manual', fuelType: 'Petrol', bodyType: 'Hatchback', assemblyType: 'Local' }),
       expect.objectContaining({ timeout: 12000 }),
     ))
     expect(await screen.findByText('Expected Market Range')).toBeInTheDocument()
@@ -131,56 +134,110 @@ describe('PricePredictorPage', () => {
     api.post.mockResolvedValue({ data: { estimatedPrice: 6092000, recommendedRange: { low: 5600000, high: 6600000 } } })
     render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
 
-    await waitFor(() => expect(screen.getByLabelText(/^Make/)).toHaveValue(''))
     await waitFor(() => expect(screen.getByRole('option', { name: 'Toyota' })).toBeInTheDocument())
-    fireEvent.change(screen.getByLabelText(/^Make/), { target: { value: 'Toyota' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: 'Corolla' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2020' } })
-    const variant = await screen.findByLabelText(/^Variant\s*\*$/)
-    fireEvent.change(variant, { target: { value: '1.6 Gasoline' } })
+    await chooseVehicle('Toyota', 'Corolla', 2022)
+    fireEvent.change(await listedVariant(), { target: { value: 'Altis X Manual 1.6' } })
 
     await act(async () => { resolveInitialOptions({ data: optionsFor({}) }) })
-    expect(screen.getByLabelText(/^Variant\s*\*$/)).toHaveValue('1.6 Gasoline')
+    expect(screen.getByLabelText(/^Variant\s*\*$/)).toHaveValue('Altis X Manual 1.6')
     expect(screen.getByLabelText(/^Engine/)).toHaveValue('1598')
-    expect(screen.getByLabelText(/^Assembly/)).toHaveValue('Local')
-    fireEvent.click(screen.getByRole('button', { name: /generate valuation/i }))
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
-      '/predict-price',
-      expect.objectContaining({ make: 'Toyota', model: 'Corolla', year: 2020, variant: '1.6 Gasoline', engineCapacity: 1598, transmission: 'Manual', fuelType: 'Petrol', bodyType: 'Sedan', assemblyType: 'Local' }),
-      expect.anything(),
-    ))
   })
 
-  it('does not apply dataset-only specifications over a verified Corolla variant', async () => {
+  it('requires a listed variant, offers "My variant is not listed" last, and has no text box for it', async () => {
     render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
-    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: 'Toyota' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: 'Corolla' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2020' } })
-    const verifiedVariant = await screen.findByLabelText(/^Variant\s*\*$/)
-    expect(screen.getByLabelText(/^Assembly/)).toHaveValue('')
-    fireEvent.change(verifiedVariant, { target: { value: '1.6 Gasoline' } })
-    expect(screen.getByLabelText(/^Engine/)).toHaveValue('1598')
-    expect(screen.getByLabelText(/^Assembly/)).toHaveValue('Local')
+    await chooseVehicle('Suzuki', 'Cultus', 2021)
+    const variant = await listedVariant()
+    expect(variant).toBeRequired()
+    expect(variant.tagName).toBe('SELECT')
+    const options = [...variant.querySelectorAll('option')].map(option => option.textContent)
+    expect(options).toEqual(['Select variant', 'VXR', 'VXL', 'VXL AGS', 'My variant is not listed'])
+
+    submit()
+    expect(await screen.findByText('Select your variant, or choose "My variant is not listed".')).toBeInTheDocument()
+    expect(variant).toHaveAttribute('aria-invalid', 'true')
+    await waitFor(() => expect(variant).toHaveFocus())
+    expect(api.post).not.toHaveBeenCalled()
   })
 
-  it('cascades verified selections, refreshes specifications, and renders backend validation errors', async () => {
-    api.post.mockRejectedValue({ response: { data: { message: 'Please correct the vehicle configuration.', errors: { engineCapacity: 'Verified Suzuki Cultus VXR uses 998 cc.', transmission: 'Transmission is not valid for this verified configuration.' } } } })
+  it('fills and locks the specifications a variant fixes', async () => {
     render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
-    expect(screen.getByLabelText(/^Model\s*\*$/)).toBeDisabled()
     await selectCultus('VXL AGS')
     expect(screen.getByLabelText(/^Engine/)).toHaveValue('998')
+    expect(screen.getByLabelText(/^Engine/)).toBeDisabled()
     expect(screen.getByLabelText(/^Transmission/)).toHaveValue('Auto')
+    expect(screen.getByLabelText(/^Transmission/)).toBeDisabled()
     expect(screen.getByLabelText(/^Fuel type/)).toHaveValue('Petrol')
     expect(screen.getByLabelText(/^Body type/)).toHaveValue('Hatchback')
-    fireEvent.click(screen.getByRole('button', { name: /generate valuation/i }))
-    expect(await screen.findByText('Please correct the vehicle configuration.')).toBeInTheDocument()
-    expect(screen.getByText('Verified Suzuki Cultus VXR uses 998 cc.')).toBeInTheDocument()
-    expect(screen.getByText('Transmission is not valid for this verified configuration.')).toBeInTheDocument()
-    expect(screen.getByLabelText(/^Transmission/)).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByLabelText(/^Assembly/)).toHaveValue('Local')
+  })
+
+  it('limits a specification to the values the variant comes in, and requires a choice', async () => {
+    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
+    await chooseVehicle('Toyota', 'Corolla', 2022)
+    fireEvent.change(await listedVariant(), { target: { value: 'Altis Grande X CVT-i 1.8' } })
+    const engine = screen.getByLabelText(/^Engine/)
+    expect(engine).not.toBeDisabled()
+    expect([...engine.querySelectorAll('option')].map(option => option.value)).toEqual(['', '1798', '1800'])
+
+    submit()
+    expect(await screen.findByText('Select the engine capacity for this variant.')).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+    fireEvent.change(engine, { target: { value: '1800' } })
+    submit()
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/predict-price', expect.objectContaining({ variant: 'Altis Grande X CVT-i 1.8', engineCapacity: 1800 }), expect.anything()))
+  })
+
+  it('offers the model year choices for a specification the variant leaves open', async () => {
+    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
+    await chooseVehicle('Toyota', 'Corolla', 2022)
+    fireEvent.change(await listedVariant(), { target: { value: 'Altis X Manual 1.6' } })
+    const fuel = screen.getByLabelText(/^Fuel type/)
+    expect(fuel).not.toBeDisabled()
+    expect([...fuel.querySelectorAll('option')].map(option => option.value)).toEqual(['', 'Petrol', 'Hybrid'])
+    const assembly = screen.getByLabelText(/^Assembly/)
+    expect([...assembly.querySelectorAll('option')].map(option => option.value)).toEqual(['', 'Local', 'Imported'])
+  })
+
+  it('"My variant is not listed" opens the model year choices and says so to the server', async () => {
+    api.post.mockResolvedValue({ data: { estimatedPrice: 3000000, recommendedRange: { low: 2800000, high: 3200000 } } })
+    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
+    await chooseVehicle('Suzuki', 'Cultus', 2021)
+    fireEvent.change(await listedVariant(), { target: { value: 'VXR' } })
+    expect(screen.getByLabelText(/^Engine/)).toBeDisabled()
+    fireEvent.change(screen.getByLabelText(/^Variant\s*\*$/), { target: { value: '__not_listed__' } })
+    const engine = screen.getByLabelText(/^Engine/)
+    expect(engine).not.toBeDisabled()
+    expect([...engine.querySelectorAll('option')].map(option => option.value)).toEqual(['', '1000', '998'])
+    fireEvent.change(engine, { target: { value: '1000' } })
+    fireEvent.change(screen.getByLabelText(/^Transmission/), { target: { value: 'Auto' } })
+    submit()
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/predict-price', expect.objectContaining({ variant: '', variantNotListed: true, engineCapacity: 1000, transmission: 'Auto' }), expect.anything()))
+  })
+
+  it('says when a car has no variant list, with no text box to type one', async () => {
+    api.post.mockResolvedValue({ data: { estimatedPrice: 8079000, lowerRange: 7600000, upperRange: 8558000 } })
+    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
+    await chooseVehicle('Hyundai', 'Tucson', 2021)
+    await waitFor(() => expect(screen.getByLabelText(/^Engine/)).toHaveValue('1999'))
+    const variant = screen.getByLabelText(/^Variant$/)
+    expect(variant).toBeDisabled()
+    expect(variant).not.toBeRequired()
+    expect(screen.getByText('No variant list is available for this car.')).toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: /Variant/ })).not.toBeInTheDocument()
+    submit()
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/predict-price', expect.objectContaining({ make: 'Hyundai', model: 'Tucson', variant: '', variantNotListed: false, engineCapacity: 1999 }), expect.anything()))
+  })
+
+  it('switches between the variant list and the no-list field when the year changes', async () => {
+    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
+    await selectCultus('VXL')
+    await act(async () => { fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2017' } }) })
+    await waitFor(() => expect(screen.getByLabelText(/^Variant$/)).toBeDisabled())
+    expect(screen.getByText('No variant list is available for this car.')).toBeInTheDocument()
+    await act(async () => { fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2021' } }) })
+    const variant = await listedVariant()
+    expect(variant).toHaveValue('')
+    expect(variant).toBeRequired()
   })
 
   it('clears dependent vehicle data when identity selections change', async () => {
@@ -192,7 +249,6 @@ describe('PricePredictorPage', () => {
       fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2022' } })
     })
     expect(screen.getByLabelText(/^Variant/)).toHaveValue('')
-    expect(screen.getByLabelText(/^Engine/)).toHaveValue('')
     expect(screen.getByLabelText(/^Transmission/)).toHaveValue('')
 
     await act(async () => {
@@ -200,78 +256,29 @@ describe('PricePredictorPage', () => {
     })
     expect(screen.getByLabelText(/^Model\s*\*$/)).toHaveValue('')
     expect(screen.getByLabelText(/^Model year/)).toHaveValue('')
-    expect(screen.getByLabelText(/^Variant/)).toHaveValue('')
     expect(screen.getByLabelText(/^Fuel type/)).toHaveValue('')
     expect(screen.getByLabelText(/^Body type/)).toHaveValue('')
     expect(screen.getByLabelText(/^Assembly/)).toHaveValue('')
   })
 
-  it('marks a verified variant as required and blocks submission until it is selected', async () => {
+  it('shows the server\'s field errors on the fields and focuses the first', async () => {
+    api.post.mockRejectedValue({ response: { data: { message: 'Please correct the vehicle configuration.', errors: { variant: 'This variant is not listed for the selected model year.' } } } })
     render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
-    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: 'Suzuki' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: 'Cultus' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2021' } })
-
-    const verifiedVariant = await screen.findByLabelText(/^Variant\s*\*$/)
-    expect(verifiedVariant).toBeRequired()
-    fireEvent.click(screen.getByRole('button', { name: /generate valuation/i }))
-
-    expect(await screen.findByText('Select a verified variant for this model year.')).toBeInTheDocument()
-    expect(verifiedVariant).toHaveAttribute('aria-invalid', 'true')
-    await waitFor(() => expect(verifiedVariant).toHaveFocus())
-    expect(verifiedVariant).toHaveAttribute('aria-describedby', 'predict-variant-error')
-    expect(verifiedVariant).toHaveAttribute('aria-errormessage', 'predict-variant-error')
-    expect(api.post).not.toHaveBeenCalled()
+    await selectCultus('VXR')
+    submit()
+    expect(await screen.findByText('Please correct the vehicle configuration.')).toBeInTheDocument()
+    expect(screen.getByText('This variant is not listed for the selected model year.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText(/^Variant\s*\*$/)).toHaveFocus())
   })
 
-  it.each([
-    ['Toyota', 'Corolla', '2014', 'XLi 1.3 MT', '1298'],
-    ['Honda', 'Civic', '2020', 'RS Turbo 1.5', '1498'],
-    ['Honda', 'City', '2018', 'Aspire Prosmatec 1.5 i-VTEC', '1497'],
-    ['Suzuki', 'Alto', '2021', 'VXR', '658'],
-  ])('offers dependent options and derives specifications for %s %s', async (make, model, year, variant, engine) => {
+  it('moves focus to the variant when the server faults a specification the variant locks', async () => {
+    api.post.mockRejectedValue({ response: { data: { message: 'Please correct the vehicle configuration.', errors: { engineCapacity: 'Engine capacity does not match the selected variant.' } } } })
     render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
-    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: make } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: model } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: year } })
-    await waitFor(() => expect(screen.getByLabelText(/^Variant/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Variant/), { target: { value: variant } })
-    await waitFor(() => expect(screen.getByLabelText(/^Engine/)).toHaveValue(engine))
-    expect(screen.getByLabelText(/^Fuel type/)).toHaveValue('Petrol')
-  })
-
-  it('keeps a dataset-only Hyundai vehicle usable with an optional manual variant', async () => {
-    api.post.mockResolvedValue({ data: { estimatedPrice: 8079000, lowerRange: 7600000, upperRange: 8558000, method: 'trained_ml' } })
-    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
-    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: 'Hyundai' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: 'Tucson' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2021' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Engine/)).toHaveValue('1999'))
-    expect(screen.getByLabelText(/^Variant/)).toHaveValue('')
-    expect(screen.getByLabelText(/^Variant/)).not.toBeDisabled()
-    fireEvent.change(screen.getByLabelText(/^Variant/), { target: { value: 'GL' } })
-    expect(screen.getByLabelText(/^Transmission/)).toHaveValue('Auto')
-    fireEvent.click(screen.getByRole('button', { name: /generate valuation/i }))
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/predict-price', expect.objectContaining({ make: 'Hyundai', model: 'Tucson', variant: 'GL', engineCapacity: 1999 }), expect.anything()))
-  })
-
-  it('uses an optional manual variant for a dataset-supported historical Cultus year', async () => {
-    render(<MemoryRouter><PricePredictorPage /></MemoryRouter>)
-    fireEvent.change(await screen.findByLabelText(/^Make/), { target: { value: 'Suzuki' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model\s*\*$/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model\s*\*$/), { target: { value: 'Cultus' } })
-    await waitFor(() => expect(screen.getByLabelText(/^Model year/)).not.toBeDisabled())
-    fireEvent.change(screen.getByLabelText(/^Model year/), { target: { value: '2017' } })
-    const manualVariant = await screen.findByLabelText(/^Variant \(optional\)/)
-    expect(manualVariant).not.toBeDisabled()
-    fireEvent.change(manualVariant, { target: { value: 'VXL' } })
-    expect(manualVariant).toHaveValue('VXL')
+    await selectCultus('VXR')
+    expect(screen.getByLabelText(/^Engine/)).toBeDisabled()
+    submit()
+    expect(await screen.findByText('Engine capacity does not match the selected variant.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByLabelText(/^Variant\s*\*$/)).toHaveFocus())
   })
 
   it('says so and offers a retry when the vehicle options cannot be loaded, instead of guessing its own lists', async () => {
