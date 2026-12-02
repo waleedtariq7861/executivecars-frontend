@@ -30,6 +30,16 @@ const initialForm = {
 }
 
 const optionValues = items => (items || []).map(item => typeof item === 'string' ? item : item.value).filter(Boolean)
+// The value of the last variant option. It is never sent as a variant: the request says variantNotListed instead.
+const NOT_LISTED = '__not_listed__'
+const only = values => (values?.length === 1 ? values[0] : '')
+// Specifications a variant may come in more than one way; the customer must pick one of the variant's values.
+const choiceMessages = {
+  engineCapacity: 'Select the engine capacity for this variant.',
+  transmission: 'Select the transmission for this variant.',
+  fuelType: 'Select the fuel type for this variant.',
+  assemblyType: 'Select the assembly type for this variant.',
+}
 
 // The model measures a car's age from the year its training data ends, not from today, so "Vehicle age: 1 years"
 // would read wrongly to a customer. The factor is really driven by the model year, so say that instead.
@@ -38,14 +48,18 @@ const factorLabelFor = (factor, modelYear) => {
   return modelYear && /^Vehicle age:/i.test(label) ? `Model year: ${modelYear}` : label
 }
 
-const clientValidate = (form, requiresVerifiedVariant = false) => {
+const clientValidate = (form, { variantRequired = false, variantChoices = {} } = {}) => {
   const errors = {}
   if (!form.make) errors.make = 'Select a vehicle make.'
   if (!form.model) errors.model = 'Select a model for the chosen make.'
   if (!Number.isInteger(Number(form.year)) || Number(form.year) < 1980 || Number(form.year) > currentYear + 1) errors.year = 'Enter a valid model year.'
-  if (requiresVerifiedVariant && !form.variant) errors.variant = 'Select a verified variant for this model year.'
+  if (variantRequired && !form.variant) errors.variant = 'Select your variant, or choose "My variant is not listed".'
   if (form.mileage === '' || !Number.isFinite(Number(form.mileage)) || Number(form.mileage) < 0 || Number(form.mileage) > 1_000_000) errors.mileage = 'Mileage must be between 0 and 1,000,000 km.'
   if (form.engineCapacity === '' || !Number.isFinite(Number(form.engineCapacity)) || Number(form.engineCapacity) < 300 || Number(form.engineCapacity) > 10_000) errors.engineCapacity = 'Engine capacity must be between 300 and 10,000 cc.'
+  // A specification the chosen variant comes in several ways is asked for by name rather than by range.
+  for (const [field, values] of Object.entries(variantChoices)) {
+    if (values.length > 1 && !form[field]) errors[field] = choiceMessages[field]
+  }
   return errors
 }
 
@@ -58,7 +72,13 @@ const fieldIds = {
 
 const focusFirstInvalidField = errors => {
   const id = fieldIds[Object.keys(errors || {})[0]]
-  if (id) window.requestAnimationFrame(() => document.getElementById(id)?.focus())
+  if (!id) return
+  window.requestAnimationFrame(() => {
+    const field = document.getElementById(id)
+    // A specification the chosen variant locks cannot take focus; the variant is what the customer can change.
+    const target = field?.disabled ? document.getElementById(fieldIds.variant) : field
+    target?.focus()
+  })
 }
 
 export default function PricePredictorPage() {
@@ -115,23 +135,35 @@ export default function PricePredictorPage() {
   const variants = vehicleOptions?.variants || []
   const variant = variants.find(item => item.name === form.variant)
   const identityReady = Boolean(form.make && form.model && form.year)
-  const verifiedVehicle = vehicleOptions?.coverageLevel === 'verified'
-  const variantRequired = verifiedVehicle && variants.length > 0
+  const variantRequired = vehicleOptions?.coverageLevel === 'variants' && variants.length > 0
   const cities = optionValues(catalog?.listingCities)
   const registrationCities = optionValues(catalog?.registrationCities)
   const bodyTypes = optionValues(catalog?.bodyTypes)
   const transmissions = optionValues(catalog?.transmissions)
   const fuels = optionValues(catalog?.fuelTypes)
   const assemblies = optionValues(catalog?.assemblyTypes)
-  const engineOptions = variant?.engineCapacity ? [variant.engineCapacity] : (vehicleOptions?.engines || [])
-  const transmissionOptions = variant?.transmissions?.length ? variant.transmissions : (vehicleOptions?.transmissions?.length ? vehicleOptions.transmissions : transmissions)
-  const fuelOptions = variant?.fuelTypes?.length ? variant.fuelTypes : (vehicleOptions?.fuels?.length ? vehicleOptions.fuels : fuels)
-  const bodyOptions = variant?.bodyType ? [variant.bodyType] : (vehicleOptions?.bodyTypes?.length ? vehicleOptions.bodyTypes : bodyTypes)
-  const assemblyOptions = variant?.assemblyTypes?.length ? variant.assemblyTypes : (vehicleOptions?.assemblies?.length ? vehicleOptions.assemblies : assemblies)
+  // The model year's own choices for each specification, used when no variant is chosen or the variant leaves it open.
+  const yearChoices = {
+    engineCapacity: vehicleOptions?.engines || [],
+    transmission: vehicleOptions?.transmissions?.length ? vehicleOptions.transmissions : transmissions,
+    fuelType: vehicleOptions?.fuels?.length ? vehicleOptions.fuels : fuels,
+    bodyType: vehicleOptions?.bodyTypes?.length ? vehicleOptions.bodyTypes : bodyTypes,
+    assemblyType: vehicleOptions?.assemblies?.length ? vehicleOptions.assemblies : assemblies,
+  }
+  const variantChoices = variant ? {
+    engineCapacity: variant.engineCapacities || [],
+    transmission: variant.transmissions || [],
+    fuelType: variant.fuelTypes || [],
+    bodyType: variant.bodyType ? [variant.bodyType] : [],
+    assemblyType: variant.assemblyTypes || [],
+  } : {}
+  const choicesFor = field => (variantChoices[field]?.length ? variantChoices[field] : yearChoices[field])
+  // A specification the variant fixes to one value is shown but cannot be changed.
+  const lockedByVariant = field => variantChoices[field]?.length === 1
+  const engineOptions = choicesFor('engineCapacity')
 
   useEffect(() => {
-    if (!identityReady || verifiedVehicle || variant) return
-    const only = values => values?.length === 1 ? values[0] : ''
+    if (!identityReady || variant) return
     const engine = only(vehicleOptions?.engines)
     const transmission = only(vehicleOptions?.transmissions)
     const fuelType = only(vehicleOptions?.fuels)
@@ -139,7 +171,8 @@ export default function PricePredictorPage() {
     const assemblyType = only(vehicleOptions?.assemblies)
     if (!(engine || transmission || fuelType || bodyType || assemblyType)) return
     setForm(current => {
-      if (current.variant || JSON.stringify([current.make, current.model, current.year]) !== optionKey) return current
+      const listedVariantChosen = current.variant && current.variant !== NOT_LISTED
+      if (listedVariantChosen || JSON.stringify([current.make, current.model, current.year]) !== optionKey) return current
       return {
         ...current,
         engineCapacity: engine || current.engineCapacity,
@@ -149,7 +182,24 @@ export default function PricePredictorPage() {
         assemblyType: assemblyType || current.assemblyType,
       }
     })
-  }, [identityReady, verifiedVehicle, variant, vehicleOptions, optionKey])
+  }, [identityReady, variant, vehicleOptions, optionKey])
+
+  const chooseVariant = name => {
+    const next = variants.find(item => item.name === name)
+    // Each specification takes the one value the variant fixes, else the one value the model year has, else is cleared
+    // for the customer to choose. "Not listed" (no variant) leaves only the model year's single values.
+    const pick = (variantValues, yearValues) => only(next ? variantValues : []) || only(yearValues)
+    setForm(current => ({
+      ...current,
+      variant: name,
+      engineCapacity: pick(next?.engineCapacities, vehicleOptions?.engines),
+      transmission: pick(next?.transmissions, vehicleOptions?.transmissions),
+      fuelType: pick(next?.fuelTypes, vehicleOptions?.fuels),
+      bodyType: pick(next?.bodyType ? [next.bodyType] : [], vehicleOptions?.bodyTypes),
+      assemblyType: pick(next?.assemblyTypes, vehicleOptions?.assemblies),
+    }))
+    setFieldErrors(current => ({ ...current, variant: '' }))
+  }
 
   const update = (key, value) => {
     setForm(current => ({ ...current, [key]: value }))
@@ -159,7 +209,7 @@ export default function PricePredictorPage() {
   const handlePredict = async event => {
     event.preventDefault()
     if (loading) return
-    const validation = clientValidate(form, variantRequired)
+    const validation = clientValidate(form, { variantRequired, variantChoices })
     if (Object.keys(validation).length) {
       setFieldErrors(validation)
       setError('Please correct the highlighted vehicle details.')
@@ -172,6 +222,8 @@ export default function PricePredictorPage() {
     try {
       const { data } = await api.post('/predict-price', {
         ...form,
+        variant: form.variant === NOT_LISTED ? '' : form.variant,
+        variantNotListed: form.variant === NOT_LISTED,
         year: Number(form.year),
         mileage: Number(form.mileage),
         engineCapacity: Number(form.engineCapacity),
@@ -261,11 +313,15 @@ export default function PricePredictorPage() {
                   <FormField label="Model year" htmlFor="predict-year" required error={fieldErrors.year}>
                     <Select id="predict-year" required value={form.year} error={fieldErrors.year} disabled={!form.model} onChange={event => { setOptionResponse(null); setForm(current => ({ ...current, year: Number(event.target.value), variant: '', engineCapacity: '', transmission: '', fuelType: '', bodyType: '', assemblyType: '' })) }}><option value="">Select year</option>{years.map(year => <option key={year}>{year}</option>)}</Select>
                   </FormField>
-                  <FormField label={variantRequired ? 'Variant' : 'Variant (optional)'} htmlFor="predict-variant" required={variantRequired} error={fieldErrors.variant} hint={!form.year ? 'Select a model year first.' : (!variants.length ? 'Enter the variant if you know it.' : 'Choose the verified variant that matches the vehicle.')}>
-                    {variants.length ? (
-                      <Select id="predict-variant" required={variantRequired} value={form.variant} error={fieldErrors.variant} disabled={!form.year} onChange={event => { const next = variants.find(item => item.name === event.target.value); setForm(current => ({ ...current, variant: event.target.value, engineCapacity: next?.engineCapacity || '', transmission: next?.transmissions?.[0] || '', fuelType: next?.fuelTypes?.[0] || '', bodyType: next?.bodyType || '', assemblyType: next?.assemblyTypes?.[0] || '' })); setFieldErrors(current => ({ ...current, variant: '' })) }}><option value="">Select variant</option>{variants.map(item => <option key={item.name}>{item.name}</option>)}</Select>
+                  <FormField label="Variant" htmlFor="predict-variant" required={variantRequired} error={fieldErrors.variant} hint={!identityReady ? 'Select a model year first.' : (!vehicleOptions ? 'Loading variants…' : (variantRequired ? 'Choose the variant that matches the vehicle.' : 'No variant list is available for this car.'))}>
+                    {variantRequired ? (
+                      <Select id="predict-variant" required value={form.variant} error={fieldErrors.variant} onChange={event => chooseVariant(event.target.value)}>
+                        <option value="">Select variant</option>
+                        {variants.map(item => <option key={item.name}>{item.name}</option>)}
+                        <option value={NOT_LISTED}>My variant is not listed</option>
+                      </Select>
                     ) : (
-                      <Input id="predict-variant" value={form.variant} disabled={!identityReady} placeholder="e.g. VXR, VXL, GLi, Oriel" onChange={event => update('variant', event.target.value)} />
+                      <Select id="predict-variant" value="" disabled><option value="">{identityReady && vehicleOptions ? 'No variant list' : 'Select variant'}</option></Select>
                     )}
                   </FormField>
                 </div>
@@ -277,22 +333,22 @@ export default function PricePredictorPage() {
                 <div className="grid sm:grid-cols-2 gap-5">
                   <FormField label="Engine (cc)" htmlFor="predict-engine" required error={fieldErrors.engineCapacity}>
                     {engineOptions.length ? (
-                      <Select id="predict-engine" required value={form.engineCapacity} disabled={!identityReady || Boolean(variant?.engineCapacity)} error={fieldErrors.engineCapacity} onChange={event => update('engineCapacity', event.target.value)}><option value="">Select engine</option>{engineOptions.map(item => <option key={item} value={item}>{item} cc</option>)}</Select>
+                      <Select id="predict-engine" required value={form.engineCapacity} disabled={!identityReady || lockedByVariant('engineCapacity')} error={fieldErrors.engineCapacity} onChange={event => update('engineCapacity', event.target.value)}><option value="">Select engine</option>{engineOptions.map(item => <option key={item} value={item}>{item} cc</option>)}</Select>
                     ) : (
                       <Input id="predict-engine" {...numericInputProps(5)} required disabled={!identityReady} value={form.engineCapacity} error={fieldErrors.engineCapacity} placeholder="e.g. 1300" onChange={event => update('engineCapacity', digitsOnly(event.target.value, 5))} />
                     )}
                   </FormField>
                   <FormField label="Transmission" htmlFor="predict-transmission" error={fieldErrors.transmission}>
-                    <Select id="predict-transmission" value={form.transmission} error={fieldErrors.transmission} disabled={!identityReady || Boolean(variant?.transmissions?.length)} onChange={event => update('transmission', event.target.value)}><option value="">Not specified</option>{transmissionOptions.map(item => <option key={item}>{item}</option>)}</Select>
+                    <Select id="predict-transmission" value={form.transmission} error={fieldErrors.transmission} disabled={!identityReady || lockedByVariant('transmission')} onChange={event => update('transmission', event.target.value)}><option value="">Not specified</option>{choicesFor('transmission').map(item => <option key={item}>{item}</option>)}</Select>
                   </FormField>
                   <FormField label="Fuel type" htmlFor="predict-fuel" error={fieldErrors.fuelType}>
-                    <Select id="predict-fuel" value={form.fuelType} error={fieldErrors.fuelType} disabled={!identityReady || Boolean(variant?.fuelTypes?.length)} onChange={event => update('fuelType', event.target.value)}><option value="">Not specified</option>{fuelOptions.map(item => <option key={item}>{item}</option>)}</Select>
+                    <Select id="predict-fuel" value={form.fuelType} error={fieldErrors.fuelType} disabled={!identityReady || lockedByVariant('fuelType')} onChange={event => update('fuelType', event.target.value)}><option value="">Not specified</option>{choicesFor('fuelType').map(item => <option key={item}>{item}</option>)}</Select>
                   </FormField>
                   <FormField label="Body type" htmlFor="predict-body" error={fieldErrors.bodyType}>
-                    <Select id="predict-body" value={form.bodyType} error={fieldErrors.bodyType} disabled={!identityReady || Boolean(variant?.bodyType)} onChange={event => update('bodyType', event.target.value)}><option value="">Not specified</option>{bodyOptions.map(item => <option key={item}>{item}</option>)}</Select>
+                    <Select id="predict-body" value={form.bodyType} error={fieldErrors.bodyType} disabled={!identityReady || lockedByVariant('bodyType')} onChange={event => update('bodyType', event.target.value)}><option value="">Not specified</option>{choicesFor('bodyType').map(item => <option key={item}>{item}</option>)}</Select>
                   </FormField>
                   <FormField label="Assembly" htmlFor="predict-assembly" error={fieldErrors.assemblyType}>
-                    <Select id="predict-assembly" value={form.assemblyType} error={fieldErrors.assemblyType} disabled={!identityReady || Boolean(variant?.assemblyTypes?.length)} onChange={event => update('assemblyType', event.target.value)}><option value="">Not specified</option>{assemblyOptions.map(item => <option key={item}>{item}</option>)}</Select>
+                    <Select id="predict-assembly" value={form.assemblyType} error={fieldErrors.assemblyType} disabled={!identityReady || lockedByVariant('assemblyType')} onChange={event => update('assemblyType', event.target.value)}><option value="">Not specified</option>{choicesFor('assemblyType').map(item => <option key={item}>{item}</option>)}</Select>
                   </FormField>
                 </div>
               </fieldset>
